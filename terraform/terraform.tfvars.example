@@ -5,3 +5,6 @@ google_client_id      = "1234567890-abc.apps.googleusercontent.com"
 # Pass the secret via env var rather than a file:
 #   export TF_VAR_google_client_secret='GOCSPX-...'
 # dev_origins         = ["http://localhost:8080"]
+# Starting storage limits. Admins can change them later in the app (Settings), and then those win.
+# total_storage_limit_gb = 200   # whole-account cap on stored data (GB)
+# max_file_size_gb       = 1     # largest single upload (GB)

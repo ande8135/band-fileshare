@@ -44,6 +44,7 @@ resource "aws_iam_role_policy" "api" {
           aws_dynamodb_table.comments.arn,
           aws_dynamodb_table.profiles.arn,
           aws_dynamodb_table.users.arn,
+          aws_dynamodb_table.meta.arn,
         ]
       },
       {
@@ -82,6 +83,9 @@ resource "aws_lambda_function" "api" {
       COMMENTS_TABLE  = aws_dynamodb_table.comments.name
       PROFILES_TABLE  = aws_dynamodb_table.profiles.name
       USERS_TABLE     = aws_dynamodb_table.users.name
+      META_TABLE      = aws_dynamodb_table.meta.name
+      MAX_FILE_BYTES  = tostring(var.max_file_size_gb * 1024 * 1024 * 1024)
+      MAX_TOTAL_BYTES = tostring(var.total_storage_limit_gb * 1024 * 1024 * 1024)
       FILES_BUCKET    = aws_s3_bucket.files.id
       PRESIGN_EXPIRY  = tostring(var.presign_expiry_seconds)
       USER_POOL_ID    = aws_cognito_user_pool.main.id

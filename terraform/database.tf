@@ -131,6 +131,20 @@ resource "aws_dynamodb_table" "profiles" {
   }
 }
 
+# Running total of stored bytes (item key "storage"), used to enforce the account storage limit.
+# It's derived data: the API rebuilds it from the versions table whenever it is missing or full,
+# so there is deliberately no prevent_destroy here.
+resource "aws_dynamodb_table" "meta" {
+  name         = "${local.name}-meta"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "key"
+
+  attribute {
+    name = "key"
+    type = "S"
+  }
+}
+
 # Who may use the app and in which role (admin | member). Checked on every API request.
 resource "aws_dynamodb_table" "users" {
   name         = "${local.name}-users"

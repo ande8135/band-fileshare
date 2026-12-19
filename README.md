@@ -89,11 +89,21 @@ npm run dev                                          # http://localhost:8080
 - Download: `GET /files/{id}/versions/{n}/download` returns a short-lived presigned GET URL (`presign_expiry_seconds`, default 15 min).
 - Every version is a separate S3 object (`files/<fileId>/<version>`); nothing is overwritten.
 
+## Storage limits
+
+- **200 GB for the whole account** and **1 GB per file** by default. Uploads over either limit are refused with a clear message, and the sidebar shows usage (1 GB = 1024³ bytes, the unit the app displays).
+- **Administrators can change both limits** under **Settings**. A change applies to the very next upload, and every change is kept in a history list. The Terraform variables `total_storage_limit_gb` and `max_file_size_gb` are only the starting values: once an admin has saved limits in the app, those values win and the variables are ignored.
+- A per-file limit can be at most 5 GB, because each upload is one request to S3. A cap lower than what is already stored is allowed; it keeps all files and just blocks new uploads until it is raised (the app asks you to confirm). Lowering the file limit never throws away an upload that was already accepted.
+- Every stored version counts, and **trashing a file does not free space**, because nothing is ever permanently deleted. If you need space back, that has to be a deliberate decision, so there is no purge button.
+- How it works: the API reserves the file's size against a running total (DynamoDB `meta` table) before it hands out an upload URL, and that URL is signed for exactly that size, so S3 itself rejects an upload that differs. Uploads that start but never finish are released after an hour. The total is rebuilt from the versions table whenever it's missing or looks full, so it can't drift permanently.
+- Going beyond 5 GB per file would mean switching to S3 multipart uploads, which is a bigger change.
+
 ## Deletes, trash and recovery
 
 Nothing is ever hard-deleted:
-- Deleting a file or folder (or a comment) only flags it (`status = deleted` / `deletedAt`). Folders must be empty first.
-- **Trash** (button in the toolbar) lists deleted files and folders with a **Restore** button. A file's parent folder must be active (restore the folder first) and its name must be free.
+- Deleting a file, folder or comment only flags it (`status = deleted` / `deletedAt`).
+- **Folders** can only be deleted when **no file is inside them at any depth**; empty subfolders are deleted along with it. A file that was moved to the trash doesn't block this. Deleted folders are not listed in the trash.
+- **Trash** lists deleted files with a **Restore** button. Restoring puts the file back in its original folder, **re-creating any folders that were deleted** along the way. If a new folder has since taken a deleted folder's name, the file goes into that one instead of making a duplicate. Restore is refused only if a file with the same name is already in the destination folder.
 - All file versions stay in S3 (bucket versioning is also on), and the API Lambda's IAM role has no `s3:DeleteObject` / `dynamodb:DeleteItem`, so even a bug can't remove data.
 - Deleted comments are hidden but kept in the `comments` table (`deletedAt` set); clear that attribute in the DynamoDB console to bring one back. Users can only edit or delete their own comments. Edited comments show "(edited)", and each previous version of the text is kept in the comment's `history` attribute.
 - There is intentionally no permanent purge. The file bucket, all DynamoDB tables and the Cognito user pool have `prevent_destroy` (Terraform errors rather than deleting or replacing them), DynamoDB deletion protection and Cognito deletion protection are on, and the tables have point-in-time recovery (35 days). To ever tear the stack down you'd have to remove those deliberately.
@@ -106,6 +116,6 @@ Nothing is ever hard-deleted:
 ## Notes / limits
 
 - Uploads use a single presigned PUT (max 5 GB per file).
-- Files and folders can be renamed and moved (drag and drop, or the ⋯ menu; a folder's own ⋯ is next to its title). Previous names are kept in `nameHistory`, and downloads use the current name. Renaming or moving a folder rewrites the stored path of everything inside it, including trashed items, up to 5,000 items per operation. Folders can only be trashed when empty.
+- Files and folders can be renamed and moved (drag and drop, or the ⋯ menu; a folder's own ⋯ is next to its title). Previous names are kept in `nameHistory`, and downloads use the current name. Renaming or moving a folder rewrites the stored path of everything inside it, including trashed items, up to 5,000 items per operation. Folders can only be deleted when no file is inside them (see above).
 - A Google user and an email/password user with the same address are separate Cognito users (comments show the email either way). Linking them needs a pre-signup Lambda trigger.
 - Terraform state holds the Google client secret; use a remote, encrypted backend for real use.

@@ -69,6 +69,16 @@ export type TrashItem = AnyNode & {
   deletedByName?: string;
 };
 
+export interface Usage {
+  usedBytes: number;
+  limitBytes: number;
+  maxFileBytes: number;
+  /** When an admin last changed the limits, and who. Absent while the deployment defaults apply. */
+  updatedAt?: string;
+  updatedBy?: string;
+  updatedByName?: string;
+}
+
 export interface Me {
   email: string;
   name?: string;

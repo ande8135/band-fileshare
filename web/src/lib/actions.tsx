@@ -80,13 +80,15 @@ export function useActions() {
     } catch (e) { fail(e); }
   }
 
-  async function trashFolder(folder: FolderNode) {
-    if (!await dialogs.confirm(`“${folder.name}” will move to the trash. Folders must be empty first.`,
-      { title: "Move folder to trash?", ok: "Move to trash", danger: true })) return;
+  /** Folders aren't listed in the trash. The server refuses if any file is inside, at any depth. */
+  async function deleteFolder(folder: FolderNode) {
+    if (!await dialogs.confirm(
+      `“${folder.name}” and any empty subfolders inside it will be deleted. A folder that still has files in it, at any level, can't be deleted. If you restore a file that was trashed from here, its folders come back.`,
+      { title: "Delete folder?", ok: "Delete folder", danger: true })) return;
     try {
       await api("DELETE", `/folders/${folder.id}`);
-      toast("Moved to trash");
-      await Promise.all([qc.invalidateQueries({ queryKey: qk.folder(folder.parentId) }), qc.invalidateQueries({ queryKey: qk.trash })]);
+      toast("Folder deleted");
+      await afterTreeChange();
     } catch (e) { fail(e); }
   }
 
@@ -105,5 +107,5 @@ export function useActions() {
     ));
   };
 
-  return { newFolder, rename, move, openMove, trashFile, trashFolder, download, previewTab };
+  return { newFolder, rename, move, openMove, trashFile, deleteFolder, afterTreeChange, download, previewTab };
 }

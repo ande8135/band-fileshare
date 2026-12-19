@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export type Route = { view: "files"; id: string } | { view: "trash" } | { view: "members" };
+export type Route = { view: "files"; id: string } | { view: "trash" } | { view: "members" } | { view: "settings" };
 
 const subscribe = (cb: () => void) => {
   addEventListener("hashchange", cb);
@@ -10,6 +10,7 @@ const subscribe = (cb: () => void) => {
 export function parseRoute(hash: string): Route {
   if (hash === "#/trash") return { view: "trash" };
   if (hash === "#/members") return { view: "members" };
+  if (hash === "#/settings") return { view: "settings" };
   const m = /^#\/folder\/([\w-]+)/.exec(hash);
   return { view: "files", id: m?.[1] ?? "root" };
 }

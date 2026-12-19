@@ -52,7 +52,7 @@ export function FilesPage({ folderId }: { folderId: string }) {
     { label: "Rename…", icon: "edit", onClick: () => actions.rename(f) },
     { label: "Move to folder…", icon: "folderMove", onClick: () => actions.openMove(f) },
     "-",
-    { label: "Move to trash", icon: "trash", danger: true, onClick: () => actions.trashFolder(f) },
+    { label: "Delete folder", icon: "trash", danger: true, onClick: () => actions.deleteFolder(f) },
   ];
   const crumbs = data.folder
     ? [{ id: "root", name: "Files" }, ...data.breadcrumbs.slice(0, -1)].map((c) => <Crumb key={c.id} c={c} />)
