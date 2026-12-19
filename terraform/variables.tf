@@ -46,6 +46,28 @@ variable "dev_origins" {
   default     = []
 }
 
+variable "total_storage_limit_gb" {
+  description = "Cap on everything stored in the file bucket, in GB (1 GB = 1024^3 bytes, the same unit the app shows). Uploads that would exceed it are refused. Trashed files still count, because nothing is ever permanently deleted."
+  type        = number
+  default     = 200
+
+  validation {
+    condition     = var.total_storage_limit_gb > 0
+    error_message = "total_storage_limit_gb must be greater than 0."
+  }
+}
+
+variable "max_file_size_gb" {
+  description = "Largest single file that can be uploaded, in GB (1024^3 bytes). The single-request upload used here supports up to 5 GB."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.max_file_size_gb > 0 && var.max_file_size_gb <= 5
+    error_message = "max_file_size_gb must be between 0 and 5 (S3's single-PUT limit)."
+  }
+}
+
 variable "presign_expiry_seconds" {
   description = "Lifetime of presigned upload/download URLs."
   type        = number

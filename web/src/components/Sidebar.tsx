@@ -1,9 +1,29 @@
+import { useQuery } from "@tanstack/react-query";
 import { logout } from "../lib/auth";
+import { usageQuery } from "../lib/queries";
+import { fmtSize } from "../lib/format";
 import type { Route } from "../lib/route";
 import type { Me } from "../lib/types";
 import { Avatar } from "./ui";
 import { Icon, type IconName } from "./Icon";
 import { useMenu } from "./Menu";
+
+/** Whole-account storage against the limit. Hidden until the number is known. */
+function StorageMeter() {
+  const { data } = useQuery({ ...usageQuery, refetchInterval: 5 * 60_000 });
+  if (!data) return null;
+  const pct = Math.min(100, (data.usedBytes / data.limitBytes) * 100);
+  const level = pct >= 100 ? "full" : pct >= 90 ? "high" : "";
+  return (
+    <div className={`storage ${level}`} title={`Largest single file: ${fmtSize(data.maxFileBytes)}. Trashed files still count.`}>
+      <div className="storage-top"><span>Storage</span><span>{fmtSize(data.usedBytes)} of {fmtSize(data.limitBytes)}</span></div>
+      <div className="storage-bar" role="progressbar" aria-label="Storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+        <span style={{ width: `${Math.max(pct, data.usedBytes ? 1.5 : 0)}%` }} />
+      </div>
+      {level && <p className="storage-note">{level === "full" ? "Storage is full. New uploads are blocked." : "Storage is almost full."}</p>}
+    </div>
+  );
+}
 
 export function Sidebar({ me, route, onEditProfile }: { me: Me; route: Route; onEditProfile: () => void }) {
   const openMenu = useMenu();
@@ -21,6 +41,7 @@ export function Sidebar({ me, route, onEditProfile }: { me: Me; route: Route; on
         {link("trash", "#/trash", "trash", "Trash")}
         {me.isAdmin && link("members", "#/members", "users", "Members")}
       </div>
+      <StorageMeter />
       <button className="me" aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, [
         { label: "Edit profile", icon: "user", onClick: onEditProfile },
         { label: "Sign out", icon: "logout", onClick: logout },

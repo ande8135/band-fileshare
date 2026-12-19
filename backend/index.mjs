@@ -15,12 +15,17 @@ const VERSIONS = process.env.VERSIONS_TABLE;
 const COMMENTS = process.env.COMMENTS_TABLE;
 const PROFILES = process.env.PROFILES_TABLE;
 const USERS = process.env.USERS_TABLE;
+const META = process.env.META_TABLE;
 const BUCKET = process.env.FILES_BUCKET;
 const POOL = process.env.USER_POOL_ID;
 // Owners: permanent administrators from Terraform (admin_emails). They can't be demoted or removed in the app.
 const OWNERS = (process.env.ADMIN_EMAILS || "").split(",").filter(Boolean);
 const cognito = new CognitoIdentityProviderClient({});
 const EXPIRY = Number(process.env.PRESIGN_EXPIRY || 900);
+const GiB = 1024 ** 3;
+const MAX_FILE_BYTES = Number(process.env.MAX_FILE_BYTES || GiB); // largest single file
+const MAX_TOTAL_BYTES = Number(process.env.MAX_TOTAL_BYTES || 200 * GiB); // whole account
+const PENDING_TTL_MS = 60 * 60 * 1000; // an upload that never completes stops counting after an hour
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
   marshallOptions: { removeUndefinedValues: true },
@@ -216,11 +221,13 @@ async function assertNameFree(parentId, name, type) {
 
 const s3Key = (fileId, version) => `files/${fileId}/${version}`;
 
-async function presignPut(fileId, version, contentType) {
+async function presignPut(fileId, version, contentType, size) {
+  // ContentLength is part of the signature, so S3 rejects an upload whose real size differs from
+  // the size we reserved quota for. That is what makes the size limits enforceable.
   return getSignedUrl(
     s3,
-    new PutObjectCommand({ Bucket: BUCKET, Key: s3Key(fileId, version), ContentType: contentType }),
-    { expiresIn: EXPIRY },
+    new PutObjectCommand({ Bucket: BUCKET, Key: s3Key(fileId, version), ContentType: contentType, ContentLength: size }),
+    { expiresIn: EXPIRY, signableHeaders: new Set(["content-length"]) },
   );
 }
 
@@ -230,7 +237,111 @@ function contentTypeOf(body) {
   return ct;
 }
 
+// ---------- storage quota ----------
+// One counter (META "storage".used) holds the bytes of every stored version plus uploads in flight.
+// Nothing is ever deleted from S3, so trashing a file does not give space back.
+const fmtBytes = (n) => (n >= GiB ? `${+(n / GiB).toFixed(1)} GB` : `${+(n / 1024 ** 2).toFixed(1)} MB`);
+
+function parseSize(body) {
+  const size = Number(body.size);
+  if (!Number.isSafeInteger(size) || size < 0) throw new HttpError(400, "The file size is required");
+  if (size > MAX_FILE_BYTES) {
+    throw new HttpError(413, `Files can be at most ${fmtBytes(MAX_FILE_BYTES)}. This one is ${fmtBytes(size)}.`);
+  }
+  return size;
+}
+
+// Rebuilds the counter from the versions table: finished versions count in full, uploads still in
+// flight count what they reserved, and uploads that never finished are marked abandoned.
+async function reconcileUsage() {
+  let total = 0;
+  let key;
+  do {
+    const r = await ddb.send(new ScanCommand({
+      TableName: VERSIONS,
+      ProjectionExpression: "fileId, version, #s, #z, declaredSize, uploadedAt",
+      ExpressionAttributeNames: { "#s": "status", "#z": "size" },
+      ExclusiveStartKey: key,
+    }));
+    for (const v of r.Items ?? []) {
+      if (v.status === "complete" || v.status === "rejected") total += v.size ?? 0;
+      else if (v.status === "pending") {
+        if (Date.now() - Date.parse(v.uploadedAt) < PENDING_TTL_MS) total += v.declaredSize ?? 0;
+        else {
+          await ddb.send(new UpdateCommand({
+            TableName: VERSIONS,
+            Key: { fileId: v.fileId, version: v.version },
+            ConditionExpression: "#s = :p",
+            UpdateExpression: "SET #s = :ab",
+            ExpressionAttributeNames: { "#s": "status" },
+            ExpressionAttributeValues: { ":p": "pending", ":ab": "abandoned" },
+          })).catch((e) => { if (e.name !== "ConditionalCheckFailedException") throw e; });
+        }
+      }
+    }
+    key = r.LastEvaluatedKey;
+  } while (key);
+  await ddb.send(new PutCommand({ TableName: META, Item: { key: "storage", used: total, reconciledAt: new Date().toISOString() } }));
+  return total;
+}
+
+const getMetaItem = async () => (await ddb.send(new GetCommand({ TableName: META, Key: { key: "storage" } }))).Item;
+
+async function usedBytes() {
+  return (await getMetaItem())?.used ?? reconcileUsage();
+}
+
+/** Atomically claims `n` bytes of the account quota, or throws 507 when they don't fit. */
+async function reserveBytes(n) {
+  if (n <= 0) return;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await ddb.send(new UpdateCommand({
+        TableName: META,
+        Key: { key: "storage" },
+        ConditionExpression: "attribute_exists(used) AND used <= :room",
+        UpdateExpression: "ADD used :n",
+        ExpressionAttributeValues: { ":n": n, ":room": MAX_TOTAL_BYTES - n },
+      }));
+      return;
+    } catch (e) {
+      if (e.name !== "ConditionalCheckFailedException") throw e;
+      // Either the counter doesn't exist yet or it says we're full. Rebuild it once (unless that
+      // just happened) in case abandoned uploads or drift are holding space, then try again.
+      const meta = await getMetaItem();
+      const justRebuilt = meta?.reconciledAt && Date.now() - Date.parse(meta.reconciledAt) < 30_000;
+      if (attempt === 1 || justRebuilt) break;
+      await reconcileUsage();
+    }
+  }
+  const used = (await getMetaItem())?.used ?? 0;
+  throw new HttpError(507, `The ${fmtBytes(MAX_TOTAL_BYTES)} storage limit has been reached (${fmtBytes(used)} used). Trashed files still count, because nothing is ever permanently deleted.`);
+}
+
+/** Adds (or with a negative number, returns) bytes. Best effort: the counter self-heals on rebuild. */
+async function adjustBytes(delta) {
+  if (!delta) return;
+  await ddb.send(new UpdateCommand({
+    TableName: META,
+    Key: { key: "storage" },
+    ConditionExpression: "attribute_exists(used)",
+    UpdateExpression: "ADD used :d",
+    ExpressionAttributeValues: { ":d": delta },
+  })).catch((e) => { if (e.name !== "ConditionalCheckFailedException") console.error("usage adjust failed", e); });
+}
+
+/** Reserves quota, runs fn, and gives the quota back if fn fails. */
+async function withReservation(size, fn) {
+  await reserveBytes(size);
+  try { return await fn(); } catch (e) { await adjustBytes(-size); throw e; }
+}
+
+async function getUsage() {
+  return json(200, { usedBytes: await usedBytes(), limitBytes: MAX_TOTAL_BYTES, maxFileBytes: MAX_FILE_BYTES });
+}
+
 // Allocates the next version number and records it as pending until the upload is confirmed.
+// The caller has already validated `size` (parseSize) and reserved it (withReservation).
 async function startVersion(file, user, { contentType, size, note, fileName }) {
   const { Attributes } = await ddb.send(new UpdateCommand({
     TableName: NODES,
@@ -244,11 +355,11 @@ async function startVersion(file, user, { contentType, size, note, fileName }) {
     TableName: VERSIONS,
     Item: {
       fileId: file.id, version, status: "pending", s3Key: s3Key(file.id, version), originalName: fileName,
-      contentType, declaredSize: Number(size) || 0, note: note ? String(note).slice(0, 500) : undefined,
+      contentType, declaredSize: size, note: note ? String(note).slice(0, 500) : undefined,
       uploadedBy: user.email || user.id, uploadedByName: user.name, uploadedAt: new Date().toISOString(),
     },
   }));
-  return { version, uploadUrl: await presignPut(file.id, version, contentType), contentType };
+  return { version, uploadUrl: await presignPut(file.id, version, contentType, size), contentType };
 }
 
 // ---------- handlers ----------
@@ -278,49 +389,135 @@ async function createFolder(body, user) {
   return json(201, item);
 }
 
-async function softDelete(id, type, user) {
-  const node = await getNode(id);
-  if (!node || node.type !== type || node.status !== "active") throw new HttpError(404, `${type === "file" ? "File" : "Folder"} not found`);
-  if (type === "folder" && (await childrenOf(id)).length) {
-    throw new HttpError(409, "Folder is not empty. Move its contents to the trash first.");
-  }
-  await ddb.send(new UpdateCommand({
-    TableName: NODES,
-    Key: { id },
-    ConditionExpression: "#s = :a",
-    UpdateExpression: "SET #s = :d, deletedAt = :t, deletedBy = :u",
-    ExpressionAttributeNames: { "#s": "status" },
-    ExpressionAttributeValues: { ":a": "active", ":d": "deleted", ":t": new Date().toISOString(), ":u": user.email || user.id },
-  }));
+const markDeleted = (id, user) => ddb.send(new UpdateCommand({
+  TableName: NODES,
+  Key: { id },
+  ConditionExpression: "#s = :a",
+  UpdateExpression: "SET #s = :d, deletedAt = :t, deletedBy = :u",
+  ExpressionAttributeNames: { "#s": "status" },
+  ExpressionAttributeValues: { ":a": "active", ":d": "deleted", ":t": new Date().toISOString(), ":u": user.email || user.id },
+}));
+
+async function trashFile(id, user) {
+  await getActiveNode(id, "file");
+  await markDeleted(id, user);
   return json(200, { ok: true });
 }
 
-async function restore(id, user) {
-  const node = await getNode(id);
-  if (!node || node.status !== "deleted") throw new HttpError(404, "Nothing to restore");
-  if (node.parentId !== "root") {
-    const parent = await getNode(node.parentId);
-    if (!parent || parent.status !== "active") throw new HttpError(409, "Restore the parent folder first");
+/**
+ * Deleting a folder is only allowed when no file lives anywhere beneath it. Empty subfolders go
+ * with it. Deleted folders aren't listed in the trash: if a file that was trashed from one is
+ * restored later, the folders are brought back (see reestablishPath).
+ */
+async function deleteFolder(id, user) {
+  const folder = await getActiveNode(id, "folder");
+  const folders = [folder];
+  let frontier = [id];
+  while (frontier.length) {
+    const kids = (await Promise.all(frontier.map((f) => childrenOf(f)))).flat(); // active items only
+    const file = kids.find((k) => k.type === "file");
+    if (file) {
+      throw new HttpError(409, `“${folder.name}” still contains files, including “${file.name}”. Move or trash every file inside it first.`);
+    }
+    frontier = kids.map((k) => k.id);
+    folders.push(...kids);
+    if (folders.length > MAX_TREE) throw new HttpError(413, `This folder holds more than ${MAX_TREE} subfolders; too many to delete in one step.`);
   }
-  await assertNameFree(node.parentId, node.name, node.type);
+  for (let i = 0; i < folders.length; i += 25) {
+    await Promise.all(folders.slice(i, i + 25).map((f) => markDeleted(f.id, user).catch((e) => {
+      if (e.name !== "ConditionalCheckFailedException") throw e; // already deleted by someone else
+    })));
+  }
+  return json(200, { ok: true, deletedFolders: folders.length });
+}
+
+/**
+ * Works out where a trashed file's folder path stands today and makes it exist again: deleted
+ * folders are re-activated, and if a new folder has since taken a deleted folder's name, that
+ * folder is reused instead. Returns the folder to put the file in. With fileName, throws 409 if
+ * that name is already taken in an existing destination folder (before anything is changed).
+ */
+async function reestablishPath(ancestors, user, fileName) {
+  const plan = [];
+  let parentId = "root";
+  let fresh = false; // once a folder has to be revived/created, everything below it is new and empty
+  for (const a of ancestors) {
+    const node = await getNode(a.id);
+    const isFolder = node?.type === "folder";
+    if (isFolder && node.status === "active") { plan.push({ use: node }); parentId = node.id; continue; }
+    const name = isFolder ? node.name : a.name;
+    if (!fresh) {
+      const twin = (await childrenOf(parentId)).find((c) => c.type === "folder" && c.nameLower === name.toLowerCase());
+      if (twin) { plan.push({ use: twin }); parentId = twin.id; continue; }
+    }
+    fresh = true;
+    const folderId = isFolder ? node.id : randomUUID();
+    plan.push({ revive: { id: folderId, name, existed: isFolder } });
+    parentId = folderId;
+  }
+  if (fileName && !fresh) await assertNameFree(parentId, fileName, "file");
+
+  const chain = [];
+  let pid = "root";
+  const now = new Date().toISOString();
+  for (const step of plan) {
+    if (step.use) {
+      chain.push({ id: step.use.id, name: step.use.name });
+      pid = step.use.id;
+      continue;
+    }
+    const { id, name, existed } = step.revive;
+    if (existed) {
+      await ddb.send(new UpdateCommand({
+        TableName: NODES,
+        Key: { id },
+        ConditionExpression: "#s = :d",
+        UpdateExpression: "SET #s = :a, parentId = :p, ancestors = :anc, restoredAt = :t, restoredBy = :u REMOVE deletedAt, deletedBy",
+        ExpressionAttributeNames: { "#s": "status" },
+        ExpressionAttributeValues: { ":a": "active", ":d": "deleted", ":p": pid, ":anc": [...chain], ":t": now, ":u": user.email || user.id },
+      })).catch((e) => { if (e.name !== "ConditionalCheckFailedException") throw e; }); // someone else got there first
+    } else {
+      await ddb.send(new PutCommand({
+        TableName: NODES,
+        Item: {
+          id, type: "folder", status: "active", name, nameLower: name.toLowerCase(), parentId: pid,
+          ancestors: [...chain], createdBy: user.email || user.id, createdAt: now,
+        },
+      }));
+    }
+    chain.push({ id, name });
+    pid = id;
+  }
+  return { parentId: pid, ancestors: chain };
+}
+
+async function restoreFile(id, user) {
+  const file = await getNode(id);
+  if (!file || file.type !== "file" || file.status !== "deleted") throw new HttpError(404, "Nothing to restore");
+  const path = await reestablishPath(file.ancestors ?? [], user, file.name);
   await ddb.send(new UpdateCommand({
     TableName: NODES,
     Key: { id },
     ConditionExpression: "#s = :d",
-    UpdateExpression: "SET #s = :a, restoredAt = :t, restoredBy = :u REMOVE deletedAt, deletedBy",
+    UpdateExpression: "SET #s = :a, parentId = :p, ancestors = :anc, restoredAt = :t, restoredBy = :u REMOVE deletedAt, deletedBy",
     ExpressionAttributeNames: { "#s": "status" },
-    ExpressionAttributeValues: { ":a": "active", ":d": "deleted", ":t": new Date().toISOString(), ":u": user.email || user.id },
+    ExpressionAttributeValues: {
+      ":a": "active", ":d": "deleted", ":p": path.parentId, ":anc": path.ancestors,
+      ":t": new Date().toISOString(), ":u": user.email || user.id,
+    },
   }));
-  return json(200, { ok: true });
+  return json(200, { ok: true, parentId: path.parentId });
 }
 
+// Only files are listed. Deleted folders are never shown (they can only be deleted when empty of files).
 async function listTrash() {
   const items = await queryAll({
     TableName: NODES,
     IndexName: "by-status",
     KeyConditionExpression: "#s = :d",
-    ExpressionAttributeNames: { "#s": "status" },
-    ExpressionAttributeValues: { ":d": "deleted" },
+    FilterExpression: "#t = :file",
+    ExpressionAttributeNames: { "#s": "status", "#t": "type" },
+    ExpressionAttributeValues: { ":d": "deleted", ":file": "file" },
     ScanIndexForward: false,
   });
   await decorate(items, [["deletedBy", "deletedByName"]]);
@@ -330,6 +527,7 @@ async function listTrash() {
 async function createFile(body, user) {
   const name = cleanName(body.name);
   const contentType = contentTypeOf(body);
+  const size = parseSize(body);
   const parent = await resolveParent(body.parentId);
   await assertNameFree(parent.id, name, "file");
   const now = new Date().toISOString();
@@ -338,8 +536,10 @@ async function createFile(body, user) {
     parentId: parent.id, ancestors: parent.ancestors, createdBy: user.email || user.id, createdAt: now,
     updatedAt: now, updatedBy: user.email || user.id, contentType, size: 0, versionCounter: 0,
   };
-  await ddb.send(new PutCommand({ TableName: NODES, Item: file }));
-  const v = await startVersion(file, user, { contentType, size: body.size, note: body.note, fileName: name });
+  const v = await withReservation(size, async () => {
+    await ddb.send(new PutCommand({ TableName: NODES, Item: file }));
+    return startVersion(file, user, { contentType, size, note: body.note, fileName: name });
+  });
   return json(201, { file, ...v });
 }
 
@@ -470,10 +670,11 @@ async function getFileDetail(id, withComments) {
 
 async function newVersion(id, body, user) {
   const file = await getFile(id);
-  const v = await startVersion(file, user, {
-    contentType: contentTypeOf(body), size: body.size, note: body.note,
+  const size = parseSize(body);
+  const v = await withReservation(size, () => startVersion(file, user, {
+    contentType: contentTypeOf(body), size, note: body.note,
     fileName: body.fileName ? cleanName(body.fileName) : file.name,
-  });
+  }));
   return json(201, v);
 }
 
@@ -482,6 +683,8 @@ async function completeVersion(id, version, user) {
   const { Item: ver } = await ddb.send(new GetCommand({ TableName: VERSIONS, Key: { fileId: id, version } }));
   if (!ver) throw new HttpError(404, "Version not found");
   if (ver.status === "complete") return json(200, { ok: true });
+  if (ver.status === "abandoned") throw new HttpError(409, "This upload took too long and expired. Please upload the file again.");
+  if (ver.status === "rejected") throw new HttpError(413, `Files can be at most ${fmtBytes(MAX_FILE_BYTES)}.`);
 
   let head;
   try {
@@ -489,14 +692,31 @@ async function completeVersion(id, version, user) {
   } catch {
     throw new HttpError(400, "Upload not found in storage; upload the file first");
   }
+  const actual = head.ContentLength;
   const now = new Date().toISOString();
-  await ddb.send(new UpdateCommand({
-    TableName: VERSIONS,
-    Key: { fileId: id, version },
-    UpdateExpression: "SET #s = :c, #z = :z, completedAt = :t",
-    ExpressionAttributeNames: { "#s": "status", "#z": "size" },
-    ExpressionAttributeValues: { ":c": "complete", ":z": head.ContentLength, ":t": now },
-  }));
+
+  // The signed upload URL pins the size, so actual normally equals what was reserved. If it ever
+  // doesn't, the counter is corrected to what is really stored.
+  const tooBig = actual > MAX_FILE_BYTES;
+  try {
+    await ddb.send(new UpdateCommand({
+      TableName: VERSIONS,
+      Key: { fileId: id, version },
+      ConditionExpression: "#s = :p",
+      UpdateExpression: "SET #s = :c, #z = :z, completedAt = :t",
+      ExpressionAttributeNames: { "#s": "status", "#z": "size" },
+      ExpressionAttributeValues: { ":p": "pending", ":c": tooBig ? "rejected" : "complete", ":z": actual, ":t": now },
+    }));
+  } catch (e) {
+    if (e.name === "ConditionalCheckFailedException") return json(200, { ok: true }); // finished by a concurrent call
+    throw e;
+  }
+  await adjustBytes(actual - (ver.declaredSize ?? 0));
+  if (tooBig) throw new HttpError(413, `Files can be at most ${fmtBytes(MAX_FILE_BYTES)}. This one is ${fmtBytes(actual)}.`);
+
+  // A first upload whose folder was deleted while it was in flight brings the folder path back.
+  const path = file.status === "pending" ? await reestablishPath(file.ancestors ?? [], user) : null;
+  const moved = path && path.parentId !== file.parentId;
   try {
     // Only move "current" forward, so out-of-order completions can't regress it.
     await ddb.send(new UpdateCommand({
@@ -504,17 +724,18 @@ async function completeVersion(id, version, user) {
       Key: { id },
       ConditionExpression: "(attribute_not_exists(currentVersion) OR currentVersion < :v) AND #s <> :del",
       UpdateExpression:
-        "SET currentVersion = :v, #z = :z, contentType = :ct, #s = :a, updatedAt = :t, updatedBy = :u",
+        `SET currentVersion = :v, #z = :z, contentType = :ct, #s = :a, updatedAt = :t, updatedBy = :u${moved ? ", parentId = :pid, ancestors = :anc" : ""}`,
       ExpressionAttributeNames: { "#z": "size", "#s": "status" },
       ExpressionAttributeValues: {
-        ":v": version, ":z": head.ContentLength, ":ct": ver.contentType, ":a": "active", ":del": "deleted",
+        ":v": version, ":z": actual, ":ct": ver.contentType, ":a": "active", ":del": "deleted",
         ":t": now, ":u": user.email || user.id,
+        ...(moved && { ":pid": path.parentId, ":anc": path.ancestors }),
       },
     }));
   } catch (e) {
     if (e.name !== "ConditionalCheckFailedException") throw e;
   }
-  return json(200, { ok: true, version, size: head.ContentLength, name: file.name });
+  return json(200, { ok: true, version, size: actual, name: file.name });
 }
 
 async function downloadUrl(id, version) {
@@ -707,7 +928,8 @@ const routes = [
   ["GET", /^\/me$/, (_, e, u) => getMe(u)],
   ["PUT", /^\/me$/, (_, e, u) => setProfile(parseBody(e), u)],
   ["GET", /^\/trash$/, () => listTrash()],
-  ["POST", /^\/(?:files|folders)\/([^/]+)\/restore$/, ([id], e, u) => restore(id, u)],
+  ["GET", /^\/usage$/, () => getUsage()],
+  ["POST", /^\/files\/([^/]+)\/restore$/, ([id], e, u) => restoreFile(id, u)],
   ["PUT", /^\/files\/([^/]+)\/comments\/([^/]+)$/, ([id, sk], e, u) => editComment(id, sk, parseBody(e), u)],
   ["DELETE", /^\/files\/([^/]+)\/comments\/([^/]+)$/, ([id, sk], e, u) => deleteComment(id, sk, u)],
   ["POST", /^\/invites$/, (_, e, u) => invite(parseBody(e), u)],
@@ -715,10 +937,10 @@ const routes = [
   ["PUT", /^\/users\/([^/]+)$/, ([email], e, u) => updateUser(email, parseBody(e), u)],
   ["GET", /^\/folders\/([^/]+)\/contents$/, ([id]) => listFolder(id)],
   ["POST", /^\/folders$/, (_, e, u) => createFolder(parseBody(e), u)],
-  ["DELETE", /^\/folders\/([^/]+)$/, ([id], e, u) => softDelete(id, "folder", u)],
+  ["DELETE", /^\/folders\/([^/]+)$/, ([id], e, u) => deleteFolder(id, u)],
   ["POST", /^\/files$/, (_, e, u) => createFile(parseBody(e), u)],
   ["GET", /^\/files\/([^/]+)$/, ([id], e) => getFileDetail(id, e.queryStringParameters?.include === "comments")],
-  ["DELETE", /^\/files\/([^/]+)$/, ([id], e, u) => softDelete(id, "file", u)],
+  ["DELETE", /^\/files\/([^/]+)$/, ([id], e, u) => trashFile(id, u)],
   ["POST", /^\/(files|folders)\/([^/]+)\/rename$/, ([kind, id], e, u) => renameNode(kind === "files" ? "file" : "folder", id, parseBody(e), u)],
   ["POST", /^\/(files|folders)\/([^/]+)\/move$/, ([kind, id], e, u) => moveNode(kind === "files" ? "file" : "folder", id, parseBody(e), u)],
   ["POST", /^\/files\/([^/]+)\/versions$/, ([id], e, u) => newVersion(id, parseBody(e), u)],

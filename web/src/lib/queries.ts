@@ -2,7 +2,7 @@
 // that render instantly and revalidate in the background, request de-duplication, prefetch.
 import { QueryClient, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { api, ApiError } from "./api";
-import type { FileDetail, FolderContents, Me, Member, TrashItem } from "./types";
+import type { FileDetail, FolderContents, Me, Member, TrashItem, Usage } from "./types";
 
 export const qk = {
   me: ["me"] as const,
@@ -10,6 +10,7 @@ export const qk = {
   file: (id: string) => ["file", id] as const,
   trash: ["trash"] as const,
   users: ["users"] as const,
+  usage: ["usage"] as const,
 };
 
 export const meQuery = { queryKey: qk.me, queryFn: () => api<Me>("GET", "/me"), retry: false } as const;
@@ -25,6 +26,7 @@ export const fileQuery = (id: string) => ({
 });
 
 export const trashQuery = { queryKey: qk.trash, queryFn: () => api<{ items: TrashItem[] }>("GET", "/trash") };
+export const usageQuery = { queryKey: qk.usage, queryFn: () => api<Usage>("GET", "/usage"), staleTime: 30_000 };
 export const usersQuery = { queryKey: qk.users, queryFn: () => api<{ users: Member[] }>("GET", "/users") };
 
 export function makeQueryClient() {

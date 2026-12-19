@@ -2,7 +2,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, putFile } from "../lib/api";
-import { qk } from "../lib/queries";
+import { qk, usageQuery } from "../lib/queries";
+import { fmtSize } from "../lib/format";
 import type { FileNode } from "../lib/types";
 import { Button, Tile } from "./ui";
 import { Icon } from "./Icon";
@@ -32,11 +33,20 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // The per-file limit comes from the server (it's a Terraform setting). Checking it here saves
+  // starting an upload that can only be refused, and gives a clear message in the tray.
+  const maxFileBytes = useCallback(async () => (await qc.fetchQuery(usageQuery).catch(() => null))?.maxFileBytes ?? Infinity, [qc]);
+  const tooBig = (size: number, max: number) =>
+    size > max ? new Error(`Too large: ${fmtSize(size)}. Files can be at most ${fmtSize(max)}.`) : null;
+
   const uploadFiles = useCallback(async (files: File[], parentId: string) => {
     const queue = [...files];
+    const max = await maxFileBytes();
     const one = async (file: File) => {
       const ui = track(file.name);
       try {
+        const err = tooBig(file.size, max);
+        if (err) throw err;
         const contentType = file.type || "application/octet-stream";
         const r = await api<{ file: { id: string }; version: number; uploadUrl: string; contentType: string }>(
           "POST", "/files", { name: file.name, parentId, contentType, size: file.size });
@@ -47,22 +57,24 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
     };
     const worker = async () => { for (let f = queue.shift(); f; f = queue.shift()) await one(f); };
     await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
-    await qc.invalidateQueries({ queryKey: qk.folder(parentId) });
-  }, [qc, track]);
+    await Promise.all([qc.invalidateQueries({ queryKey: qk.folder(parentId) }), qc.invalidateQueries({ queryKey: qk.usage })]);
+  }, [qc, track, maxFileBytes]);
 
   const uploadVersion = useCallback(async (file: FileNode, chosen: File, note: string) => {
     const ui = track(`${chosen.name} → v${(file.currentVersion ?? 0) + 1}`);
     try {
+      const err = tooBig(chosen.size, await maxFileBytes());
+      if (err) throw err;
       const contentType = chosen.type || "application/octet-stream";
       const r = await api<{ version: number; uploadUrl: string; contentType: string }>(
         "POST", `/files/${file.id}/versions`, { contentType, fileName: chosen.name, size: chosen.size, note });
       await putFile(r.uploadUrl, chosen, r.contentType, ui.progress);
       await api("POST", `/files/${file.id}/versions/${r.version}/complete`);
       ui.done();
-      await Promise.all([qc.invalidateQueries({ queryKey: qk.file(file.id) }), qc.invalidateQueries({ queryKey: qk.folder(file.parentId) })]);
+      await Promise.all([qc.invalidateQueries({ queryKey: qk.file(file.id) }), qc.invalidateQueries({ queryKey: qk.folder(file.parentId) }), qc.invalidateQueries({ queryKey: qk.usage })]);
       return true;
-    } catch (e) { ui.fail(e); return false; }
-  }, [qc, track]);
+    } catch (e) { ui.fail(e); void qc.invalidateQueries({ queryKey: qk.usage }); return false; }
+  }, [qc, track, maxFileBytes]);
 
   return (
     <Ctx.Provider value={{ uploadFiles, uploadVersion }}>
@@ -85,7 +97,11 @@ function Tray({ items, clear }: { items: Item[]; clear: () => void }) {
   return (
     <div id="tray">
       <div className="tray-head">
-        <strong>{active ? `Uploading ${active} file${active > 1 ? "s" : ""}…` : "Uploads complete"}</strong>
+        <strong>
+          {active ? `Uploading ${active} file${active > 1 ? "s" : ""}…`
+            : items.some((i) => i.state === "error") ? (items.some((i) => i.state === "done") ? "Some uploads failed" : "Upload failed")
+              : "Uploads complete"}
+        </strong>
         {!active && <Button icon="x" title="Dismiss" onClick={clear} />}
       </div>
       <div className="tray-list">

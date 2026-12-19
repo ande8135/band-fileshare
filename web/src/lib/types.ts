@@ -69,6 +69,12 @@ export type TrashItem = AnyNode & {
   deletedByName?: string;
 };
 
+export interface Usage {
+  usedBytes: number;
+  limitBytes: number;
+  maxFileBytes: number;
+}
+
 export interface Me {
   email: string;
   name?: string;
