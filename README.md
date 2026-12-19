@@ -91,10 +91,12 @@ npm run dev                                          # http://localhost:8080
 
 ## Storage limits
 
-- **200 GB for the whole account** (`total_storage_limit_gb`) and **1 GB per file** (`max_file_size_gb`), both Terraform variables (1 GB = 1024³ bytes, the unit the app displays). Uploads over either limit are refused with a clear message, and the sidebar shows usage.
+- **200 GB for the whole account** and **1 GB per file** by default. Uploads over either limit are refused with a clear message, and the sidebar shows usage (1 GB = 1024³ bytes, the unit the app displays).
+- **Administrators can change both limits** under **Settings**. A change applies to the very next upload, and every change is kept in a history list. The Terraform variables `total_storage_limit_gb` and `max_file_size_gb` are only the starting values: once an admin has saved limits in the app, those values win and the variables are ignored.
+- A per-file limit can be at most 5 GB, because each upload is one request to S3. A cap lower than what is already stored is allowed; it keeps all files and just blocks new uploads until it is raised (the app asks you to confirm). Lowering the file limit never throws away an upload that was already accepted.
 - Every stored version counts, and **trashing a file does not free space**, because nothing is ever permanently deleted. If you need space back, that has to be a deliberate decision, so there is no purge button.
 - How it works: the API reserves the file's size against a running total (DynamoDB `meta` table) before it hands out an upload URL, and that URL is signed for exactly that size, so S3 itself rejects an upload that differs. Uploads that start but never finish are released after an hour. The total is rebuilt from the versions table whenever it's missing or looks full, so it can't drift permanently.
-- Raise or lower a limit in `terraform.tfvars` and run `./deploy.sh`. A single upload can't exceed 5 GB (S3's single-request limit).
+- Going beyond 5 GB per file would mean switching to S3 multipart uploads, which is a bigger change.
 
 ## Deletes, trash and recovery
 

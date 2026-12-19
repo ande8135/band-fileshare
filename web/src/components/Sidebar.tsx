@@ -40,6 +40,7 @@ export function Sidebar({ me, route, onEditProfile }: { me: Me; route: Route; on
         {link("files", "#/", "folder", "Files")}
         {link("trash", "#/trash", "trash", "Trash")}
         {me.isAdmin && link("members", "#/members", "users", "Members")}
+        {me.isAdmin && link("settings", "#/settings", "settings", "Settings")}
       </div>
       <StorageMeter />
       <button className="me" aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, [

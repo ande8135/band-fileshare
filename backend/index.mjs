@@ -23,8 +23,10 @@ const OWNERS = (process.env.ADMIN_EMAILS || "").split(",").filter(Boolean);
 const cognito = new CognitoIdentityProviderClient({});
 const EXPIRY = Number(process.env.PRESIGN_EXPIRY || 900);
 const GiB = 1024 ** 3;
-const MAX_FILE_BYTES = Number(process.env.MAX_FILE_BYTES || GiB); // largest single file
-const MAX_TOTAL_BYTES = Number(process.env.MAX_TOTAL_BYTES || 200 * GiB); // whole account
+// Deployment defaults (Terraform). An admin can override both in the app; see getLimits().
+const DEFAULT_MAX_FILE_BYTES = Number(process.env.MAX_FILE_BYTES || GiB); // largest single file
+const DEFAULT_TOTAL_BYTES = Number(process.env.MAX_TOTAL_BYTES || 200 * GiB); // whole account
+const S3_SINGLE_PUT_MAX = 5 * GiB; // uploads are one presigned PUT, which S3 caps at 5 GB
 const PENDING_TTL_MS = 60 * 60 * 1000; // an upload that never completes stops counting after an hour
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
@@ -242,11 +244,25 @@ function contentTypeOf(body) {
 // Nothing is ever deleted from S3, so trashing a file does not give space back.
 const fmtBytes = (n) => (n >= GiB ? `${+(n / GiB).toFixed(1)} GB` : `${+(n / 1024 ** 2).toFixed(1)} MB`);
 
-function parseSize(body) {
+/**
+ * The limits in force right now: whatever an admin saved in the app (META "settings"), falling
+ * back to the Terraform defaults. Read on every upload so a change applies immediately.
+ */
+async function getLimits() {
+  const { Item } = await ddb.send(new GetCommand({ TableName: META, Key: { key: "settings" } }));
+  return {
+    maxFileBytes: Item?.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES,
+    totalBytes: Item?.totalBytes ?? DEFAULT_TOTAL_BYTES,
+    updatedAt: Item?.updatedAt,
+    updatedBy: Item?.updatedBy,
+  };
+}
+
+function parseSize(body, limits) {
   const size = Number(body.size);
   if (!Number.isSafeInteger(size) || size < 0) throw new HttpError(400, "The file size is required");
-  if (size > MAX_FILE_BYTES) {
-    throw new HttpError(413, `Files can be at most ${fmtBytes(MAX_FILE_BYTES)}. This one is ${fmtBytes(size)}.`);
+  if (size > limits.maxFileBytes) {
+    throw new HttpError(413, `Files can be at most ${fmtBytes(limits.maxFileBytes)}. This one is ${fmtBytes(size)}.`);
   }
   return size;
 }
@@ -292,7 +308,7 @@ async function usedBytes() {
 }
 
 /** Atomically claims `n` bytes of the account quota, or throws 507 when they don't fit. */
-async function reserveBytes(n) {
+async function reserveBytes(n, totalBytes) {
   if (n <= 0) return;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -301,7 +317,7 @@ async function reserveBytes(n) {
         Key: { key: "storage" },
         ConditionExpression: "attribute_exists(used) AND used <= :room",
         UpdateExpression: "ADD used :n",
-        ExpressionAttributeValues: { ":n": n, ":room": MAX_TOTAL_BYTES - n },
+        ExpressionAttributeValues: { ":n": n, ":room": totalBytes - n },
       }));
       return;
     } catch (e) {
@@ -315,7 +331,7 @@ async function reserveBytes(n) {
     }
   }
   const used = (await getMetaItem())?.used ?? 0;
-  throw new HttpError(507, `The ${fmtBytes(MAX_TOTAL_BYTES)} storage limit has been reached (${fmtBytes(used)} used). Trashed files still count, because nothing is ever permanently deleted.`);
+  throw new HttpError(507, `The ${fmtBytes(totalBytes)} storage limit has been reached (${fmtBytes(used)} used). Trashed files still count, because nothing is ever permanently deleted.`);
 }
 
 /** Adds (or with a negative number, returns) bytes. Best effort: the counter self-heals on rebuild. */
@@ -331,13 +347,48 @@ async function adjustBytes(delta) {
 }
 
 /** Reserves quota, runs fn, and gives the quota back if fn fails. */
-async function withReservation(size, fn) {
-  await reserveBytes(size);
+async function withReservation(size, limits, fn) {
+  await reserveBytes(size, limits.totalBytes);
   try { return await fn(); } catch (e) { await adjustBytes(-size); throw e; }
 }
 
 async function getUsage() {
-  return json(200, { usedBytes: await usedBytes(), limitBytes: MAX_TOTAL_BYTES, maxFileBytes: MAX_FILE_BYTES });
+  const [used, limits] = await Promise.all([usedBytes(), getLimits()]);
+  const out = { usedBytes: used, limitBytes: limits.totalBytes, maxFileBytes: limits.maxFileBytes, updatedAt: limits.updatedAt, updatedBy: limits.updatedBy };
+  await decorate([out], [["updatedBy", "updatedByName"]]);
+  return json(200, out);
+}
+
+// Admins set both limits in GB (1 GB = 1024^3 bytes, as the app shows them). Either can be sent alone.
+async function setStorageSettings(body, user) {
+  requireAdmin(user);
+  const gb = (v, what) => {
+    const n = Number(v);
+    if (v === "" || v === null || !Number.isFinite(n) || n <= 0) throw new HttpError(400, `${what} must be a number greater than 0`);
+    return Math.round(n * GiB);
+  };
+  if (body.totalStorageGb === undefined && body.maxFileSizeGb === undefined) throw new HttpError(400, "Nothing to change");
+  const current = await getLimits();
+  const next = {
+    totalBytes: body.totalStorageGb === undefined ? current.totalBytes : gb(body.totalStorageGb, "Total storage"),
+    maxFileBytes: body.maxFileSizeGb === undefined ? current.maxFileBytes : gb(body.maxFileSizeGb, "Maximum file size"),
+  };
+  if (next.maxFileBytes > S3_SINGLE_PUT_MAX) {
+    throw new HttpError(400, `Maximum file size can't exceed ${fmtBytes(S3_SINGLE_PUT_MAX)}: uploads are sent to S3 in a single request, which S3 caps at 5 GB.`);
+  }
+  if (next.totalBytes > 1024 * 1024 * GiB) throw new HttpError(400, "Total storage can't exceed 1,048,576 GB (1 PB)");
+  const now = new Date().toISOString();
+  await ddb.send(new UpdateCommand({
+    TableName: META,
+    Key: { key: "settings" },
+    // Earlier values are kept in `history`, like names and comments: nothing is destroyed.
+    UpdateExpression: "SET maxFileBytes = :m, totalBytes = :t, updatedAt = :now, updatedBy = :u, history = list_append(if_not_exists(history, :empty), :prev)",
+    ExpressionAttributeValues: {
+      ":m": next.maxFileBytes, ":t": next.totalBytes, ":now": now, ":u": user.email || user.id, ":empty": [],
+      ":prev": [{ maxFileBytes: current.maxFileBytes, totalBytes: current.totalBytes, until: now, changedBy: user.email || user.id }],
+    },
+  }));
+  return getUsage();
 }
 
 // Allocates the next version number and records it as pending until the upload is confirmed.
@@ -527,7 +578,8 @@ async function listTrash() {
 async function createFile(body, user) {
   const name = cleanName(body.name);
   const contentType = contentTypeOf(body);
-  const size = parseSize(body);
+  const limits = await getLimits();
+  const size = parseSize(body, limits);
   const parent = await resolveParent(body.parentId);
   await assertNameFree(parent.id, name, "file");
   const now = new Date().toISOString();
@@ -536,7 +588,7 @@ async function createFile(body, user) {
     parentId: parent.id, ancestors: parent.ancestors, createdBy: user.email || user.id, createdAt: now,
     updatedAt: now, updatedBy: user.email || user.id, contentType, size: 0, versionCounter: 0,
   };
-  const v = await withReservation(size, async () => {
+  const v = await withReservation(size, limits, async () => {
     await ddb.send(new PutCommand({ TableName: NODES, Item: file }));
     return startVersion(file, user, { contentType, size, note: body.note, fileName: name });
   });
@@ -670,8 +722,9 @@ async function getFileDetail(id, withComments) {
 
 async function newVersion(id, body, user) {
   const file = await getFile(id);
-  const size = parseSize(body);
-  const v = await withReservation(size, () => startVersion(file, user, {
+  const limits = await getLimits();
+  const size = parseSize(body, limits);
+  const v = await withReservation(size, limits, () => startVersion(file, user, {
     contentType: contentTypeOf(body), size, note: body.note,
     fileName: body.fileName ? cleanName(body.fileName) : file.name,
   }));
@@ -684,7 +737,8 @@ async function completeVersion(id, version, user) {
   if (!ver) throw new HttpError(404, "Version not found");
   if (ver.status === "complete") return json(200, { ok: true });
   if (ver.status === "abandoned") throw new HttpError(409, "This upload took too long and expired. Please upload the file again.");
-  if (ver.status === "rejected") throw new HttpError(413, `Files can be at most ${fmtBytes(MAX_FILE_BYTES)}.`);
+  const limits = await getLimits();
+  if (ver.status === "rejected") throw new HttpError(413, `Files can be at most ${fmtBytes(limits.maxFileBytes)}.`);
 
   let head;
   try {
@@ -697,7 +751,10 @@ async function completeVersion(id, version, user) {
 
   // The signed upload URL pins the size, so actual normally equals what was reserved. If it ever
   // doesn't, the counter is corrected to what is really stored.
-  const tooBig = actual > MAX_FILE_BYTES;
+  // An upload accepted under an earlier, higher limit isn't rejected because an admin lowered the limit
+  // while it was in flight, so the bar is the larger of the current limit and what was declared.
+  const maxAllowed = Math.max(limits.maxFileBytes, ver.declaredSize ?? 0);
+  const tooBig = actual > maxAllowed;
   try {
     await ddb.send(new UpdateCommand({
       TableName: VERSIONS,
@@ -712,7 +769,7 @@ async function completeVersion(id, version, user) {
     throw e;
   }
   await adjustBytes(actual - (ver.declaredSize ?? 0));
-  if (tooBig) throw new HttpError(413, `Files can be at most ${fmtBytes(MAX_FILE_BYTES)}. This one is ${fmtBytes(actual)}.`);
+  if (tooBig) throw new HttpError(413, `Files can be at most ${fmtBytes(maxAllowed)}. This one is ${fmtBytes(actual)}.`);
 
   // A first upload whose folder was deleted while it was in flight brings the folder path back.
   const path = file.status === "pending" ? await reestablishPath(file.ancestors ?? [], user) : null;
@@ -929,6 +986,7 @@ const routes = [
   ["PUT", /^\/me$/, (_, e, u) => setProfile(parseBody(e), u)],
   ["GET", /^\/trash$/, () => listTrash()],
   ["GET", /^\/usage$/, () => getUsage()],
+  ["PUT", /^\/settings\/storage$/, (_, e, u) => setStorageSettings(parseBody(e), u)],
   ["POST", /^\/files\/([^/]+)\/restore$/, ([id], e, u) => restoreFile(id, u)],
   ["PUT", /^\/files\/([^/]+)\/comments\/([^/]+)$/, ([id, sk], e, u) => editComment(id, sk, parseBody(e), u)],
   ["DELETE", /^\/files\/([^/]+)\/comments\/([^/]+)$/, ([id, sk], e, u) => deleteComment(id, sk, u)],

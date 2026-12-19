@@ -17,6 +17,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FilesPage } from "./pages/FilesPage";
 import { TrashPage } from "./pages/TrashPage";
 import { MembersPage } from "./pages/MembersPage";
+import { SettingsPage } from "./pages/SettingsPage";
 
 type Boot = { phase: "loading" } | { phase: "signedOut"; error?: string } | { phase: "ready" };
 
@@ -84,7 +85,8 @@ function Shell({ me }: { me: Me }) {
     close,
   }), [panel?.id, close]);
 
-  const view = route.view === "members" && !me.isAdmin ? { view: "files" as const, id: "root" } : route;
+  const adminOnly = route.view === "members" || route.view === "settings";
+  const view = adminOnly && !me.isAdmin ? { view: "files" as const, id: "root" } : route;
   const routeKey = view.view === "files" ? `files:${view.id}` : view.view;
 
   useEffect(() => { main.current?.scrollTo({ top: 0 }); }, [routeKey]);
@@ -124,6 +126,7 @@ function Shell({ me }: { me: Me }) {
               {view.view === "files" && <FilesPage key={view.id} folderId={view.id} />}
               {view.view === "trash" && <TrashPage />}
               {view.view === "members" && <MembersPage me={me} />}
+              {view.view === "settings" && <SettingsPage />}
             </ErrorBoundary>
           </div>
         </main>

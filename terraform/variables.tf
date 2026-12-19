@@ -47,7 +47,7 @@ variable "dev_origins" {
 }
 
 variable "total_storage_limit_gb" {
-  description = "Cap on everything stored in the file bucket, in GB (1 GB = 1024^3 bytes, the same unit the app shows). Uploads that would exceed it are refused. Trashed files still count, because nothing is ever permanently deleted."
+  description = "Starting cap on everything stored in the file bucket, in GB (1 GB = 1024^3 bytes, the unit the app shows). Uploads that would exceed it are refused. Trashed files still count. Administrators can change this in the app (Settings); once they have, the value saved there wins and this variable is ignored."
   type        = number
   default     = 200
 
@@ -58,7 +58,7 @@ variable "total_storage_limit_gb" {
 }
 
 variable "max_file_size_gb" {
-  description = "Largest single file that can be uploaded, in GB (1024^3 bytes). The single-request upload used here supports up to 5 GB."
+  description = "Starting limit for a single upload, in GB (1024^3 bytes). Uploads are one S3 request, so 5 GB is the most S3 allows. Administrators can change this in the app (Settings); once they have, the value saved there wins and this variable is ignored."
   type        = number
   default     = 1
 
