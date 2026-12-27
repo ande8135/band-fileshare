@@ -196,6 +196,7 @@ resource "aws_s3_object" "config" {
   content = <<-EOT
     window.APP_CONFIG = ${jsonencode({
   appName       = var.app_name
+  accentColor   = var.accent_color
   apiUrl        = aws_apigatewayv2_api.api.api_endpoint
   cognitoDomain = "${var.cognito_domain_prefix}.auth.${var.aws_region}.amazoncognito.com"
   clientId      = aws_cognito_user_pool_client.web.id

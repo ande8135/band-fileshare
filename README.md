@@ -41,7 +41,7 @@ Each band is a separate deployment with its own users, files, database and URL. 
    ```sh
    mkdir -p terraform/deployments && mv terraform/terraform.tfvars terraform/deployments/default.tfvars
    ```
-2. Create `terraform/deployments/<name>.tfvars` from `terraform.tfvars.example`, with its own `cognito_domain_prefix`, `custom_domain`, `admin_emails` and `app_name`.
+2. Create `terraform/deployments/<name>.tfvars` from `terraform.tfvars.example`, with its own `cognito_domain_prefix`, `custom_domain`, `admin_emails`, `app_name`, `accent_color` and `logo_file`.
 3. In Google Cloud Console, add the new redirect URI `https://<cognito_domain_prefix>.auth.<region>.amazoncognito.com/oauth2/idpresponse`. One OAuth client can serve several deployments.
 4. Run `./deploy.sh <name>`. Always pass the name when redeploying that band.
 

@@ -1,4 +1,5 @@
-/* VDI File Share: neutral, quiet surfaces with one orange accent. */
+/* VDI File Share: neutral, quiet surfaces with one accent color.
+   Terraform's accent_color overrides --accent and --on-accent; the rest derives from --accent. */
 :root {
   color-scheme: dark;
   --bg: #0b0b0c;
@@ -13,8 +14,8 @@
   --text-2: #a1a1aa;
   --text-3: #71717a;
   --accent: #ff6000;
-  --accent-text: #ff8a4c;
-  --accent-soft: rgba(255, 96, 0, .13);
+  --accent-text: color-mix(in srgb, var(--accent) 72%, #fff);
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
   --on-accent: #1a0c03;
   --danger: #f87171;
   --ok: #34d399;
@@ -35,8 +36,8 @@
     --text: #18181b;
     --text-2: #52525b;
     --text-3: #8b8b94;
-    --accent-text: #c2410c;
-    --accent-soft: rgba(255, 96, 0, .1);
+    --accent-text: color-mix(in srgb, var(--accent) 76%, #000);
+    --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
     --danger: #dc2626;
     --ok: #16a34a;
     --shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 12px 32px rgba(0, 0, 0, .12);
@@ -329,7 +330,7 @@ select.input { width: auto; padding-right: 30px; appearance: none; cursor: point
 #toast.error .i { color: var(--danger); }
 
 /* ---------------------------------------------------------------- sign-in gate */
-.gate { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: radial-gradient(900px 420px at 50% -8%, rgba(255, 96, 0, .16), transparent 62%), var(--bg); }
+.gate { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: radial-gradient(900px 420px at 50% -8%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 62%), var(--bg); }
 .gate-card { width: min(380px, 100%); padding: 40px 32px 32px; border: 1px solid var(--border); border-radius: 20px; background: var(--panel); box-shadow: var(--shadow); text-align: center; }
 .gate-card img { display: block; margin: 0 auto 18px; }
 .gate-card h1 { font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
@@ -434,10 +435,10 @@ dialog.tabviewer::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blu
 .tv-message .i { width: 28px; height: 28px; color: var(--danger); }
 
 /* alphaTab playback cursor + selection */
-.at-cursor-bar { background: rgba(255, 96, 0, .12); }
+.at-cursor-bar { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .at-cursor-beat { background: var(--accent); width: 3px; }
-.at-selection div { background: rgba(255, 96, 0, .12); }
-.at-highlight * { fill: #e05500; stroke: #e05500; }
+.at-selection div { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.at-highlight * { fill: color-mix(in srgb, var(--accent) 88%, #000); stroke: color-mix(in srgb, var(--accent) 88%, #000); }
 
 .v-act { display: flex; gap: 2px; }
 

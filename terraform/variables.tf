@@ -21,6 +21,17 @@ variable "app_name" {
   }
 }
 
+variable "accent_color" {
+  description = "Accent color for buttons and highlights in the app and on the sign-in page, as #rrggbb."
+  type        = string
+  default     = "#ff6000"
+
+  validation {
+    condition     = can(regex("^#[0-9a-fA-F]{6}$", var.accent_color))
+    error_message = "accent_color must look like #ff6000."
+  }
+}
+
 variable "logo_file" {
   description = "PNG logo for the app and the sign-in page, as a path from the repository root. Cognito accepts at most 100 KB."
   type        = string

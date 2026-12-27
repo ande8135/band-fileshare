@@ -1,5 +1,6 @@
 # Copy to terraform/deployments/<deployment>.tfvars (the first one is "default").
 # app_name            = "My Band Files"       # default "VDI File Share"
+# accent_color        = "#ff6000"             # buttons and highlights
 # logo_file           = "terraform/deployments/my-band-logo.png" # PNG, 100 KB max
 aws_region            = "us-east-1"
 cognito_domain_prefix = "my-band-fileshare" # globally unique in the region

@@ -122,9 +122,9 @@ resource "aws_cognito_user_pool_ui_customization" "main" {
   image_file   = filebase64(local.logo_path)
   css          = <<-EOT
     .banner-customizable { background-color: #231f20; }
-    .submitButton-customizable { background-color: #ff6000; border-color: #ff6000; }
-    .submitButton-customizable:hover { background-color: #e05500; }
-    .inputField-customizable:focus { border-color: #ff6000; }
+    .submitButton-customizable { background-color: ${var.accent_color}; border-color: ${var.accent_color}; color: ${local.accent_button_text}; }
+    .submitButton-customizable:hover { background-color: ${local.accent_hover}; color: ${local.accent_button_text}; }
+    .inputField-customizable:focus { border-color: ${var.accent_color}; }
   EOT
 
   depends_on = [aws_cognito_user_pool_domain.main]
