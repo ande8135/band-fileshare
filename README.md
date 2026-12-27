@@ -32,6 +32,25 @@ All signed-in users share one workspace (everyone sees everything).
 
 Re-running `./deploy.sh` after changing `web/` or `backend/` redeploys them. `index.html` and `config.js` are served `no-cache`; Vite's content-hashed files in `assets/` are cached for a year, so changes are live on the next page load without CloudFront invalidations.
 
+## Custom domain
+
+By default the site lives at its `cloudfront.net` address. To use your own, e.g. `band.example.com`:
+
+1. In Route 53, create a **public hosted zone** for `example.com`. The domain can be registered anywhere.
+2. At the registrar, set the domain's nameservers to the four listed in that zone, and turn DNSSEC off.
+3. Wait until this prints those four nameservers:
+   ```sh
+   dig NS example.com +short
+   ```
+4. Add `custom_domain = "band.example.com"` to `terraform/terraform.tfvars` and run `./deploy.sh`.
+
+Terraform creates the HTTPS certificate and DNS records and switches CloudFront, Cognito, CORS and `config.js` to the new address. The first deploy usually takes 5–20 minutes, because it waits for the certificate and for CloudFront.
+
+- **The old `cloudfront.net` link stops working for sign-in**, so send people the new one. Everyone has to sign in again; accounts and files aren't affected.
+- Google sign-in needs no changes, because its redirect URI is on the Cognito domain.
+- If the deploy times out on `aws_acm_certificate_validation`, the nameservers aren't live yet. The existing site keeps working; re-run `./deploy.sh` once step 3 passes.
+- The address must be exactly one label below the hosted zone (`band.example.com`, not `example.com` or `a.b.example.com`).
+
 ## Roles and user management
 
 - **Administrators** can invite people (as member or administrator), change roles, and **remove / restore access** from the **Members** page. **Members** can use files, versions and comments but can't manage users.
@@ -56,6 +75,16 @@ Re-running `./deploy.sh` after changing `web/` or `backend/` redeploys them. `in
 - Nothing in the viewer can change the file
 
 alphaTab, its notation font (Bravura) and soundfont (Sonivox) load only when a preview is opened, about 300 KB of compressed code plus ~1 MB of sounds, so normal page loads are unaffected. The file itself is fetched through the same short-lived presigned URL used for downloads.
+
+## Cost alert
+
+Terraform creates an **account-wide** AWS Budget (`terraform/budget.tf`) of `monthly_budget_usd` (default $10). It covers everything billed to the account, not only this app, and emails `budget_alert_emails` (default: `admin_emails`) when:
+
+- actual spend passes 80% of the budget,
+- actual spend passes 100%,
+- AWS forecasts the month will end over 100%.
+
+Budget emails need no confirmation. AWS Budgets updates a few times a day, so alerts can lag spend by several hours. The first two budgets in an account are free.
 
 ## Performance notes
 

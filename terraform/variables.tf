@@ -10,6 +10,17 @@ variable "name" {
   default     = "bandfileshare"
 }
 
+variable "custom_domain" {
+  description = "Optional address for the site, e.g. \"band.example.com\" (one label below a domain that has a public Route 53 hosted zone in this account; here, example.com). Leave unset to use the cloudfront.net address."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.custom_domain == null || can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.){2,}[a-z]{2,}$", var.custom_domain))
+    error_message = "custom_domain must be a lowercase subdomain such as band.example.com, without https:// or a trailing slash."
+  }
+}
+
 variable "cognito_domain_prefix" {
   description = <<-EOT
     Prefix for the Cognito hosted-UI domain (<prefix>.auth.<region>.amazoncognito.com).
@@ -72,4 +83,21 @@ variable "presign_expiry_seconds" {
   description = "Lifetime of presigned upload/download URLs."
   type        = number
   default     = 900
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly cost budget for the whole AWS account, in USD. Alerts at 80% actual, 100% actual and 100% forecast."
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.monthly_budget_usd > 0
+    error_message = "monthly_budget_usd must be greater than 0."
+  }
+}
+
+variable "budget_alert_emails" {
+  description = "Who gets budget alerts. Defaults to admin_emails when empty."
+  type        = list(string)
+  default     = []
 }
