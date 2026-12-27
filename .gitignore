@@ -3,6 +3,8 @@
 *.tfstate
 *.tfstate.*
 terraform.tfvars
+terraform/deployments/*.tfvars
+terraform.tfstate.d/
 *.auto.tfvars
 node_modules/
 crash.log

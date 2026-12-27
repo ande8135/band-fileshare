@@ -16,8 +16,8 @@ resource "aws_cognito_user_pool" "main" {
     allow_admin_create_user_only = true
 
     invite_message_template {
-      email_subject = "You're invited to VDI File Share"
-      email_message = "You've been invited to VDI File Share at ${local.site_url}. Sign in with email {username} and temporary password {####} (or use Google with this email)."
+      email_subject = "You're invited to ${var.app_name}"
+      email_message = "You've been invited to ${var.app_name} at ${local.site_url}. Sign in with email {username} and temporary password {####} (or use Google with this email)."
       sms_message   = "Username {username}, temporary password {####}"
     }
   }
@@ -119,7 +119,7 @@ resource "aws_cognito_user" "admin" {
 # Branding for the Cognito hosted sign-in page.
 resource "aws_cognito_user_pool_ui_customization" "main" {
   user_pool_id = aws_cognito_user_pool.main.id
-  image_file   = filebase64("${path.module}/../web/public/logo.png")
+  image_file   = filebase64(local.logo_path)
   css          = <<-EOT
     .banner-customizable { background-color: #231f20; }
     .submitButton-customizable { background-color: #ff6000; border-color: #ff6000; }

@@ -5,9 +5,26 @@ variable "aws_region" {
 }
 
 variable "name" {
-  description = "Prefix for resource names. Lowercase letters, digits and hyphens."
+  description = "Prefix for resource names. Lowercase letters, digits and hyphens. Must differ between deployments in one AWS account. Defaults to \"bandfileshare\" for the default deployment and \"<deployment>-fileshare\" for any other. Don't change it once deployed."
   type        = string
-  default     = "bandfileshare"
+  default     = null
+}
+
+variable "app_name" {
+  description = "Name shown in the web app, the browser tab and invitation emails."
+  type        = string
+  default     = "VDI File Share"
+
+  validation {
+    condition     = can(regex("^[^<>&\"{}]{1,60}$", var.app_name))
+    error_message = "app_name must be 1-60 characters without < > & \" { or }."
+  }
+}
+
+variable "logo_file" {
+  description = "PNG logo for the app and the sign-in page, as a path from the repository root. Cognito accepts at most 100 KB."
+  type        = string
+  default     = "web/public/logo.png"
 }
 
 variable "custom_domain" {
@@ -83,6 +100,12 @@ variable "presign_expiry_seconds" {
   description = "Lifetime of presigned upload/download URLs."
   type        = number
   default     = 900
+}
+
+variable "create_budget" {
+  description = "Whether to create the account-wide budget alert. Defaults to true only for the default deployment, so one account doesn't get a duplicate budget per band."
+  type        = bool
+  default     = null
 }
 
 variable "monthly_budget_usd" {

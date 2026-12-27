@@ -18,7 +18,7 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project   = var.name
+      Project   = local.name
       ManagedBy = "terraform"
     }
   }
@@ -31,7 +31,7 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project   = var.name
+      Project   = local.name
       ManagedBy = "terraform"
     }
   }

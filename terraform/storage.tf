@@ -134,7 +134,7 @@ locals {
   # The Vite build output. Run ./deploy.sh (or `npm run build` in web/) before plan/apply;
   # without web/dist/index.html the plan fails rather than uploading an empty site.
   site_dir  = "${path.module}/../web/dist"
-  web_files = toset([for f in fileset(local.site_dir, "**") : f if !contains(["config.js", "index.html"], f)])
+  web_files = toset([for f in fileset(local.site_dir, "**") : f if !contains(["config.js", "index.html", "logo.png"], f)])
 }
 
 resource "aws_s3_object" "site" {
@@ -146,8 +146,23 @@ resource "aws_s3_object" "site" {
   etag         = filemd5("${local.site_dir}/${each.value}")
   content_type = lookup(local.content_types, reverse(split(".", each.value))[0], "application/octet-stream")
   # Vite puts content-hashed files under assets/, so they can be cached forever. Anything else
-  # (e.g. logo.png from web/public) keeps its name, so it gets a short cache.
+  # keeps its name, so it gets a short cache.
   cache_control = startswith(each.value, "assets/") ? "public, max-age=31536000, immutable" : "public, max-age=3600"
+}
+
+# The logo comes from var.logo_file, not the build, so each deployment can have its own.
+moved {
+  from = aws_s3_object.site["logo.png"]
+  to   = aws_s3_object.logo
+}
+
+resource "aws_s3_object" "logo" {
+  bucket        = aws_s3_bucket.site.id
+  key           = "logo.png"
+  source        = local.logo_path
+  etag          = filemd5(local.logo_path)
+  content_type  = "image/png"
+  cache_control = "public, max-age=3600"
 }
 
 # index.html used to be one of the aws_s3_object.site objects. Without this, Terraform would
@@ -166,7 +181,7 @@ resource "aws_s3_object" "index" {
   content_type  = "text/html; charset=utf-8"
   cache_control = "no-cache"
   content = replace(
-    file("${local.site_dir}/index.html"),
+    replace(file("${local.site_dir}/index.html"), "<title>VDI File Share</title>", "<title>${var.app_name}</title>"),
     "<!--PRECONNECT-->",
     "<link rel=\"preconnect\" href=\"${aws_apigatewayv2_api.api.api_endpoint}\" crossorigin><link rel=\"preconnect\" href=\"https://${var.cognito_domain_prefix}.auth.${var.aws_region}.amazoncognito.com\" crossorigin>"
   )
@@ -180,6 +195,7 @@ resource "aws_s3_object" "config" {
   cache_control = "no-cache"
   content = <<-EOT
     window.APP_CONFIG = ${jsonencode({
+  appName       = var.app_name
   apiUrl        = aws_apigatewayv2_api.api.api_endpoint
   cognitoDomain = "${var.cognito_domain_prefix}.auth.${var.aws_region}.amazoncognito.com"
   clientId      = aws_cognito_user_pool_client.web.id

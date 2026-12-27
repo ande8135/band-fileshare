@@ -18,7 +18,8 @@ All signed-in users share one workspace (everyone sees everything).
    `https://<cognito_domain_prefix>.auth.<region>.amazoncognito.com/oauth2/idpresponse`
 2. Configure:
    ```sh
-   cp terraform/terraform.tfvars.example terraform/terraform.tfvars   # edit it
+   mkdir -p terraform/deployments
+   cp terraform/terraform.tfvars.example terraform/deployments/default.tfvars   # edit it
    export TF_VAR_google_client_secret='GOCSPX-...'
    ```
 3. Deploy (needs Node 20+, Terraform and AWS credentials):
@@ -32,6 +33,22 @@ All signed-in users share one workspace (everyone sees everything).
 
 Re-running `./deploy.sh` after changing `web/` or `backend/` redeploys them. `index.html` and `config.js` are served `no-cache`; Vite's content-hashed files in `assets/` are cached for a year, so changes are live on the next page load without CloudFront invalidations.
 
+## More than one band
+
+Each band is a separate deployment with its own users, files, database and URL. They share the code, the AWS account and the web build.
+
+1. If you have `terraform/terraform.tfvars`, move it (Terraform would otherwise apply it to every deployment):
+   ```sh
+   mkdir -p terraform/deployments && mv terraform/terraform.tfvars terraform/deployments/default.tfvars
+   ```
+2. Create `terraform/deployments/<name>.tfvars` from `terraform.tfvars.example`, with its own `cognito_domain_prefix`, `custom_domain`, `admin_emails` and `app_name`.
+3. In Google Cloud Console, add the new redirect URI `https://<cognito_domain_prefix>.auth.<region>.amazoncognito.com/oauth2/idpresponse`. One OAuth client can serve several deployments.
+4. Run `./deploy.sh <name>`. Always pass the name when redeploying that band.
+
+`./deploy.sh` with no name is the `default` deployment. State is kept per deployment in a Terraform workspace (`terraform/terraform.tfstate.d/<name>/` with local state), so back that up too. For manual commands use `TF_WORKSPACE=<name> terraform ...`.
+
+The budget alert covers the whole account, so only the default deployment creates it (`create_budget`).
+
 ## Custom domain
 
 By default the site lives at its `cloudfront.net` address. To use your own, e.g. `band.example.com`:
@@ -42,7 +59,7 @@ By default the site lives at its `cloudfront.net` address. To use your own, e.g.
    ```sh
    dig NS example.com +short
    ```
-4. Add `custom_domain = "band.example.com"` to `terraform/terraform.tfvars` and run `./deploy.sh`.
+4. Add `custom_domain = "band.example.com"` to the deployment's tfvars file and run `./deploy.sh`.
 
 Terraform creates the HTTPS certificate and DNS records and switches CloudFront, Cognito, CORS and `config.js` to the new address. The first deploy usually takes 5–20 minutes, because it waits for the certificate and for CloudFront.
 
@@ -102,7 +119,7 @@ cp ../path/to/deployed/config.js public/config.js   # or write one; see below (g
 npm run dev                                          # http://localhost:8080
 ```
 
-`public/config.js` sets `window.APP_CONFIG = { apiUrl, cognitoDomain, clientId, redirectUri: "http://localhost:8080/" }` (the deployed copy is at `<site_url>/config.js`; change `redirectUri`). Add `dev_origins = ["http://localhost:8080"]` to `terraform.tfvars` and deploy once so Cognito and CORS accept the local origin.
+`public/config.js` sets `window.APP_CONFIG = { apiUrl, cognitoDomain, clientId, redirectUri: "http://localhost:8080/" }` (the deployed copy is at `<site_url>/config.js`; change `redirectUri`). Add `dev_origins = ["http://localhost:8080"]` to the deployment's tfvars file and deploy once so Cognito and CORS accept the local origin.
 
 `npm run typecheck` and `npm run build` (type-check + production bundle) are what the deploy script runs.
 
