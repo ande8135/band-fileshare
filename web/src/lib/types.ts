@@ -73,6 +73,8 @@ export interface Usage {
   usedBytes: number;
   limitBytes: number;
   maxFileBytes: number;
+  /** The total cap is set at deployment and can't be edited in the app. */
+  totalLocked?: boolean;
   /** When an admin last changed the limits, and who. Absent while the deployment defaults apply. */
   updatedAt?: string;
   updatedBy?: string;

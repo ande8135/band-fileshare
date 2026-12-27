@@ -44,21 +44,22 @@ function StorageCard({ usage }: { usage: Usage }) {
 
   const totalNum = Number(total);
   const maxNum = Number(maxFile);
-  const totalOk = total.trim() !== "" && Number.isFinite(totalNum) && totalNum > 0;
+  const locked = usage.totalLocked ?? false;
+  const totalOk = locked || total.trim() !== "" && Number.isFinite(totalNum) && totalNum > 0;
   const maxOk = maxFile.trim() !== "" && Number.isFinite(maxNum) && maxNum > 0 && maxNum <= MAX_FILE_GB;
-  const dirty = toGb(usage.limitBytes) !== String(+totalNum.toFixed(3)) || toGb(usage.maxFileBytes) !== String(+maxNum.toFixed(3));
+  const dirty = (!locked && toGb(usage.limitBytes) !== String(+totalNum.toFixed(3))) || toGb(usage.maxFileBytes) !== String(+maxNum.toFixed(3));
   const pct = Math.min(100, (usage.usedBytes / usage.limitBytes) * 100);
   const level = pct >= 100 ? "full" : pct >= 90 ? "high" : "";
 
   async function save(e: FormEvent) {
     e.preventDefault();
     if (!totalOk || !maxOk || !dirty) return;
-    if (totalNum * GiB < usage.usedBytes && !await dialogs.confirm(
+    if (!locked && totalNum * GiB < usage.usedBytes && !await dialogs.confirm(
       `${fmtSize(usage.usedBytes)} is already stored, which is more than ${fmtSize(totalNum * GiB)}. Existing files stay exactly as they are, but nobody can upload anything until the cap is raised or you're back under it. Trashed files still count.`,
       { title: "Set the cap below current usage?", ok: "Set it anyway", danger: true })) return;
     setSaving(true);
     try {
-      const next = await api<Usage>("PUT", "/settings/storage", { totalStorageGb: totalNum, maxFileSizeGb: maxNum });
+      const next = await api<Usage>("PUT", "/settings/storage", { totalStorageGb: locked ? undefined : totalNum, maxFileSizeGb: maxNum });
       qc.setQueryData(usageQuery.queryKey, next);
       toast("Storage limits saved");
     } catch (err) { fail(err); } finally { setSaving(false); }
@@ -82,11 +83,13 @@ function StorageCard({ usage }: { usage: Usage }) {
         <label className="field">
           <span>Total storage cap</span>
           <div className="unit-input">
-            <input className="input" inputMode="decimal" value={total} aria-invalid={!totalOk} onChange={(e) => setTotal(e.target.value)} />
+            <input className="input" inputMode="decimal" value={total} disabled={locked} aria-invalid={!totalOk} onChange={(e) => setTotal(e.target.value)} />
             <em>GB</em>
           </div>
           <small className={totalOk ? "" : "bad"}>
-            {totalOk ? "Everything stored counts, including old versions and trashed files." : "Enter a number greater than 0."}
+            {!totalOk ? "Enter a number greater than 0."
+              : locked ? "Set by the site owner. Everything stored counts, including old versions and trashed files."
+              : "Everything stored counts, including old versions and trashed files."}
           </small>
         </label>
         <label className="field">

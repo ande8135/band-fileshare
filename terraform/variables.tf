@@ -85,8 +85,14 @@ variable "dev_origins" {
   default     = []
 }
 
+variable "lock_total_storage" {
+  description = "When true, the total storage cap comes only from total_storage_limit_gb and app admins can't change it. Defaults to true for every deployment except the default one."
+  type        = bool
+  default     = null
+}
+
 variable "total_storage_limit_gb" {
-  description = "Starting cap on everything stored in the file bucket, in GB (1 GB = 1024^3 bytes, the unit the app shows). Uploads that would exceed it are refused. Trashed files still count. Administrators can change this in the app (Settings); once they have, the value saved there wins and this variable is ignored."
+  description = "Starting cap on everything stored in the file bucket, in GB (1 GB = 1024^3 bytes, the unit the app shows). Uploads that would exceed it are refused. Trashed files still count. With lock_total_storage, this is the cap and a redeploy changes it. Otherwise administrators can change it in the app (Settings); once they have, the value saved there wins and this variable is ignored."
   type        = number
   default     = 200
 
