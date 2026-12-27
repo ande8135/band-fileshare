@@ -1,6 +1,9 @@
 locals {
-  name            = var.name
-  site_url        = "https://${aws_cloudfront_distribution.site.domain_name}"
+  name = var.name
+  # Keep the reference to the distribution even when custom_domain is set. It makes everything
+  # that uses site_url (Cognito callbacks, CORS, config.js) wait until the distribution serves
+  # that domain, so a failed certificate can't leave sign-in pointing at a dead address.
+  site_url        = "https://${coalesce(var.custom_domain, aws_cloudfront_distribution.site.domain_name)}"
   allowed_origins = concat([local.site_url], var.dev_origins)
   callback_urls   = [for o in local.allowed_origins : "${o}/"]
 }
