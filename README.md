@@ -76,6 +76,16 @@ Terraform creates the HTTPS certificate and DNS records and switches CloudFront,
 
 alphaTab, its notation font (Bravura) and soundfont (Sonivox) load only when a preview is opened, about 300 KB of compressed code plus ~1 MB of sounds, so normal page loads are unaffected. The file itself is fetched through the same short-lived presigned URL used for downloads.
 
+## Cost alert
+
+Terraform creates an **account-wide** AWS Budget (`terraform/budget.tf`) of `monthly_budget_usd` (default $10). It covers everything billed to the account, not only this app, and emails `budget_alert_emails` (default: `admin_emails`) when:
+
+- actual spend passes 80% of the budget,
+- actual spend passes 100%,
+- AWS forecasts the month will end over 100%.
+
+Budget emails need no confirmation. AWS Budgets updates a few times a day, so alerts can lag spend by several hours. The first two budgets in an account are free.
+
 ## Performance notes
 
 - TanStack Query caches folder listings: going back to a folder renders instantly and refreshes in the background. Hovering a folder prefetches it, and duplicate requests are merged.

@@ -9,3 +9,5 @@ google_client_id      = "1234567890-abc.apps.googleusercontent.com"
 # Starting storage limits. Admins can change them later in the app (Settings), and then those win.
 # total_storage_limit_gb = 200   # whole-account cap on stored data (GB)
 # max_file_size_gb       = 1     # largest single upload (GB)
+# monthly_budget_usd  = 10                    # account-wide budget alert (default 10)
+# budget_alert_emails = ["you@example.com"]   # defaults to admin_emails
