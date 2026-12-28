@@ -8,7 +8,8 @@
 #   ./deploy.sh --skip-build reuse the existing web/dist
 #
 # Needs: Node 20+, npm, Terraform, AWS credentials in your environment, and
-# the deployment's tfvars file (the default one may use terraform/terraform.tfvars). Set TF_VAR_google_client_secret (or Terraform will ask).
+# the deployment's tfvars file (the default one may use terraform/terraform.tfvars). Put
+# google_client_secret in that file or set TF_VAR_google_client_secret, or Terraform will ask.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -25,7 +26,7 @@ for arg in "$@"; do
     -y|--yes) AUTO_APPROVE=1 ;;
     --plan) PLAN_ONLY=1 ;;
     --skip-build) SKIP_BUILD=1 ;;
-    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
     *) DEPLOYMENT="$arg" ;;
   esac
@@ -53,11 +54,11 @@ if [ -f "$TF/terraform.tfvars" ]; then
   VARS="$TF/terraform.tfvars"
 fi
 [ -f "$VARS" ] || die "${VARS#"$ROOT/"} is missing (copy terraform/terraform.tfvars.example)"
-if [ -z "${TF_VAR_google_client_secret:-}" ]; then
+if [ -z "${TF_VAR_google_client_secret:-}" ] && ! grep -Eq '^[[:space:]]*google_client_secret[[:space:]]*=' "$VARS"; then
   if [ "$AUTO_APPROVE" -eq 1 ]; then
-    die "TF_VAR_google_client_secret is not set (required with --yes, since Terraform can't prompt)"
+    die "google_client_secret is not in ${VARS#"$ROOT/"} or TF_VAR_google_client_secret (required with --yes, since Terraform can't prompt)"
   fi
-  echo "note: TF_VAR_google_client_secret is not set; Terraform will prompt for it."
+  echo "note: google_client_secret is not in ${VARS#"$ROOT/"} or TF_VAR_google_client_secret; Terraform will prompt for it."
 fi
 
 # ---- 1. build ------------------------------------------------------------
