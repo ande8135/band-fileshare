@@ -64,6 +64,10 @@ h1, h2, h3, p { margin: 0; }
 #shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); height: 100dvh; }
 #side { display: flex; flex-direction: column; gap: 4px; padding: 14px 10px; border-right: 1px solid var(--border); background: var(--panel); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; font-weight: 600; font-size: 14px; letter-spacing: -.01em; }
+.brand picture { display: contents; }
+.brand-logo { width: 26px; height: 26px; object-fit: contain; }
+.brand-logo.wide { width: 160px; max-width: 100%; height: auto; margin: 0 auto; }
+.brand:has(.wide) span { display: none; }
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav a { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; color: var(--text-2); font-weight: 500; font-size: 13.5px; transition: background .12s, color .12s; }
 .nav a .i { width: 17px; height: 17px; }
@@ -332,7 +336,8 @@ select.input { width: auto; padding-right: 30px; appearance: none; cursor: point
 /* ---------------------------------------------------------------- sign-in gate */
 .gate { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: radial-gradient(900px 420px at 50% -8%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 62%), var(--bg); }
 .gate-card { width: min(380px, 100%); padding: 40px 32px 32px; border: 1px solid var(--border); border-radius: 20px; background: var(--panel); box-shadow: var(--shadow); text-align: center; }
-.gate-card img { display: block; margin: 0 auto 18px; }
+.gate-logo { display: block; width: 88px; height: 88px; object-fit: contain; margin: 0 auto 18px; }
+.gate-logo.wide { width: 260px; max-width: 100%; height: auto; }
 .gate-card h1 { font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
 .gate-card p { margin-top: 8px; color: var(--text-2); line-height: 1.6; }
 .gate-card .err:empty { display: none; }
@@ -348,6 +353,7 @@ select.input { width: auto; padding-right: 30px; appearance: none; cursor: point
   #side { flex-direction: row; align-items: center; gap: 4px; padding: 8px 10px; padding-top: max(8px, env(safe-area-inset-top)); border-right: 0; border-bottom: 1px solid var(--border); }
   .brand { padding: 0 6px 0 2px; }
   .brand span { display: none; }
+  .brand-logo.wide { width: auto; height: 30px; }
   .nav { flex-direction: row; flex: 1; gap: 2px; min-width: 0; }
   .nav a { height: 34px; padding: 0 10px; font-size: 13px; gap: 7px; }
   /* Admins have four tabs. Keep the label for the current one and show just icons for the rest. */

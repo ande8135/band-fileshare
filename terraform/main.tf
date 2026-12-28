@@ -3,6 +3,8 @@ locals {
   is_default = terraform.workspace == "default"
   name       = coalesce(var.name, local.is_default ? "bandfileshare" : "${terraform.workspace}-fileshare")
   logo_path  = "${path.module}/../${var.logo_file}"
+  # coalesce: the light theme reuses the main logo unless it has its own.
+  logo_light_path = "${path.module}/../${coalesce(var.logo_light_file, var.logo_file)}"
 
   # Cognito's CSS has no color functions, so derive the sign-in button's shades here.
   accent_rgb   = [for i in [1, 3, 5] : parseint(substr(var.accent_color, i, 2), 16)]

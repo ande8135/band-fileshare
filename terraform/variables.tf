@@ -119,6 +119,12 @@ variable "presign_expiry_seconds" {
   default     = 900
 }
 
+variable "logo_light_file" {
+  description = "Optional logo for the light theme, as a path from the repository root. Defaults to logo_file."
+  type        = string
+  default     = null
+}
+
 variable "create_budget" {
   description = "Whether to create the account-wide budget alert. Defaults to true only for the default deployment, so one account doesn't get a duplicate budget per band."
   type        = bool

@@ -134,7 +134,7 @@ locals {
   # The Vite build output. Run ./deploy.sh (or `npm run build` in web/) before plan/apply;
   # without web/dist/index.html the plan fails rather than uploading an empty site.
   site_dir  = "${path.module}/../web/dist"
-  web_files = toset([for f in fileset(local.site_dir, "**") : f if !contains(["config.js", "index.html", "logo.png"], f)])
+  web_files = toset([for f in fileset(local.site_dir, "**") : f if !contains(["config.js", "index.html", "logo.png", "logo-light.png"], f)])
 }
 
 resource "aws_s3_object" "site" {
@@ -161,6 +161,15 @@ resource "aws_s3_object" "logo" {
   key           = "logo.png"
   source        = local.logo_path
   etag          = filemd5(local.logo_path)
+  content_type  = "image/png"
+  cache_control = "public, max-age=3600"
+}
+
+resource "aws_s3_object" "logo_light" {
+  bucket        = aws_s3_bucket.site.id
+  key           = "logo-light.png"
+  source        = local.logo_light_path
+  etag          = filemd5(local.logo_light_path)
   content_type  = "image/png"
   cache_control = "public, max-age=3600"
 }
