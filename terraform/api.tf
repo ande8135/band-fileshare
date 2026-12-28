@@ -78,19 +78,20 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      NODES_TABLE     = aws_dynamodb_table.nodes.name
-      VERSIONS_TABLE  = aws_dynamodb_table.versions.name
-      COMMENTS_TABLE  = aws_dynamodb_table.comments.name
-      PROFILES_TABLE  = aws_dynamodb_table.profiles.name
-      USERS_TABLE     = aws_dynamodb_table.users.name
-      META_TABLE      = aws_dynamodb_table.meta.name
-      MAX_FILE_BYTES  = tostring(var.max_file_size_gb * 1024 * 1024 * 1024)
-      MAX_TOTAL_BYTES = tostring(var.total_storage_limit_gb * 1024 * 1024 * 1024)
-      FILES_BUCKET    = aws_s3_bucket.files.id
-      PRESIGN_EXPIRY  = tostring(var.presign_expiry_seconds)
-      USER_POOL_ID    = aws_cognito_user_pool.main.id
-      ALLOWED_ORIGINS = join(",", local.allowed_origins)
-      ADMIN_EMAILS    = join(",", [for e in var.admin_emails : lower(e)])
+      NODES_TABLE        = aws_dynamodb_table.nodes.name
+      VERSIONS_TABLE     = aws_dynamodb_table.versions.name
+      COMMENTS_TABLE     = aws_dynamodb_table.comments.name
+      PROFILES_TABLE     = aws_dynamodb_table.profiles.name
+      USERS_TABLE        = aws_dynamodb_table.users.name
+      META_TABLE         = aws_dynamodb_table.meta.name
+      MAX_FILE_BYTES     = tostring(var.max_file_size_gb * 1024 * 1024 * 1024)
+      MAX_TOTAL_BYTES    = tostring(var.total_storage_limit_gb * 1024 * 1024 * 1024)
+      TOTAL_LIMIT_LOCKED = tostring(coalesce(var.lock_total_storage, !local.is_default))
+      FILES_BUCKET       = aws_s3_bucket.files.id
+      PRESIGN_EXPIRY     = tostring(var.presign_expiry_seconds)
+      USER_POOL_ID       = aws_cognito_user_pool.main.id
+      ALLOWED_ORIGINS    = join(",", local.allowed_origins)
+      ADMIN_EMAILS       = join(",", [for e in var.admin_emails : lower(e)])
     }
   }
 

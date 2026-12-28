@@ -5,9 +5,37 @@ variable "aws_region" {
 }
 
 variable "name" {
-  description = "Prefix for resource names. Lowercase letters, digits and hyphens."
+  description = "Prefix for resource names. Lowercase letters, digits and hyphens. Must differ between deployments in one AWS account. Defaults to \"bandfileshare\" for the default deployment and \"<deployment>-fileshare\" for any other. Don't change it once deployed."
   type        = string
-  default     = "bandfileshare"
+  default     = null
+}
+
+variable "app_name" {
+  description = "Name shown in the web app, the browser tab and invitation emails."
+  type        = string
+  default     = "VDI File Share"
+
+  validation {
+    condition     = can(regex("^[^<>&\"{}]{1,60}$", var.app_name))
+    error_message = "app_name must be 1-60 characters without < > & \" { or }."
+  }
+}
+
+variable "accent_color" {
+  description = "Accent color for buttons and highlights in the app and on the sign-in page, as #rrggbb."
+  type        = string
+  default     = "#ff6000"
+
+  validation {
+    condition     = can(regex("^#[0-9a-fA-F]{6}$", var.accent_color))
+    error_message = "accent_color must look like #ff6000."
+  }
+}
+
+variable "logo_file" {
+  description = "PNG logo for the app and the sign-in page, as a path from the repository root. Cognito accepts at most 100 KB."
+  type        = string
+  default     = "web/public/logo.png"
 }
 
 variable "custom_domain" {
@@ -57,8 +85,14 @@ variable "dev_origins" {
   default     = []
 }
 
+variable "lock_total_storage" {
+  description = "When true, the total storage cap comes only from total_storage_limit_gb and app admins can't change it. Defaults to true for every deployment except the default one."
+  type        = bool
+  default     = null
+}
+
 variable "total_storage_limit_gb" {
-  description = "Starting cap on everything stored in the file bucket, in GB (1 GB = 1024^3 bytes, the unit the app shows). Uploads that would exceed it are refused. Trashed files still count. Administrators can change this in the app (Settings); once they have, the value saved there wins and this variable is ignored."
+  description = "Starting cap on everything stored in the file bucket, in GB (1 GB = 1024^3 bytes, the unit the app shows). Uploads that would exceed it are refused. Trashed files still count. With lock_total_storage, this is the cap and a redeploy changes it. Otherwise administrators can change it in the app (Settings); once they have, the value saved there wins and this variable is ignored."
   type        = number
   default     = 200
 
@@ -83,6 +117,18 @@ variable "presign_expiry_seconds" {
   description = "Lifetime of presigned upload/download URLs."
   type        = number
   default     = 900
+}
+
+variable "logo_light_file" {
+  description = "Optional logo for the light theme, as a path from the repository root. Defaults to logo_file."
+  type        = string
+  default     = null
+}
+
+variable "create_budget" {
+  description = "Whether to create the account-wide budget alert. Defaults to true only for the default deployment, so one account doesn't get a duplicate budget per band."
+  type        = bool
+  default     = null
 }
 
 variable "monthly_budget_usd" {

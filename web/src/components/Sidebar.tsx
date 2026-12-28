@@ -7,6 +7,8 @@ import type { Me } from "../lib/types";
 import { Avatar } from "./ui";
 import { Icon, type IconName } from "./Icon";
 import { useMenu } from "./Menu";
+import { appName } from "../lib/config";
+import { Logo } from "./Logo";
 
 /** Whole-account storage against the limit. Hidden until the number is known. */
 function StorageMeter() {
@@ -35,7 +37,7 @@ export function Sidebar({ me, route, onEditProfile }: { me: Me; route: Route; on
   );
   return (
     <nav id="side">
-      <div className="brand"><img src="/logo.png" alt="" width={26} height={26} /><span>VDI File Share</span></div>
+      <div className="brand"><Logo className="brand-logo" /><span>{appName}</span></div>
       <div className="nav">
         {link("files", "#/", "folder", "Files")}
         {link("trash", "#/trash", "trash", "Trash")}

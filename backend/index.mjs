@@ -23,7 +23,9 @@ const OWNERS = (process.env.ADMIN_EMAILS || "").split(",").filter(Boolean);
 const cognito = new CognitoIdentityProviderClient({});
 const EXPIRY = Number(process.env.PRESIGN_EXPIRY || 900);
 const GiB = 1024 ** 3;
-// Deployment defaults (Terraform). An admin can override both in the app; see getLimits().
+// Deployment defaults (Terraform). An admin can override them in the app (see getLimits()), except
+// the total when it is locked: then only a redeploy changes it.
+const TOTAL_LOCKED = process.env.TOTAL_LIMIT_LOCKED === "true";
 const DEFAULT_MAX_FILE_BYTES = Number(process.env.MAX_FILE_BYTES || GiB); // largest single file
 const DEFAULT_TOTAL_BYTES = Number(process.env.MAX_TOTAL_BYTES || 200 * GiB); // whole account
 const S3_SINGLE_PUT_MAX = 5 * GiB; // uploads are one presigned PUT, which S3 caps at 5 GB
@@ -247,12 +249,13 @@ const fmtBytes = (n) => (n >= GiB ? `${+(n / GiB).toFixed(1)} GB` : `${+(n / 102
 /**
  * The limits in force right now: whatever an admin saved in the app (META "settings"), falling
  * back to the Terraform defaults. Read on every upload so a change applies immediately.
+ * A locked total always comes from Terraform, ignoring anything saved earlier.
  */
 async function getLimits() {
   const { Item } = await ddb.send(new GetCommand({ TableName: META, Key: { key: "settings" } }));
   return {
     maxFileBytes: Item?.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES,
-    totalBytes: Item?.totalBytes ?? DEFAULT_TOTAL_BYTES,
+    totalBytes: TOTAL_LOCKED ? DEFAULT_TOTAL_BYTES : Item?.totalBytes ?? DEFAULT_TOTAL_BYTES,
     updatedAt: Item?.updatedAt,
     updatedBy: Item?.updatedBy,
   };
@@ -354,7 +357,7 @@ async function withReservation(size, limits, fn) {
 
 async function getUsage() {
   const [used, limits] = await Promise.all([usedBytes(), getLimits()]);
-  const out = { usedBytes: used, limitBytes: limits.totalBytes, maxFileBytes: limits.maxFileBytes, updatedAt: limits.updatedAt, updatedBy: limits.updatedBy };
+  const out = { usedBytes: used, limitBytes: limits.totalBytes, maxFileBytes: limits.maxFileBytes, totalLocked: TOTAL_LOCKED, updatedAt: limits.updatedAt, updatedBy: limits.updatedBy };
   await decorate([out], [["updatedBy", "updatedByName"]]);
   return json(200, out);
 }
@@ -368,6 +371,9 @@ async function setStorageSettings(body, user) {
     return Math.round(n * GiB);
   };
   if (body.totalStorageGb === undefined && body.maxFileSizeGb === undefined) throw new HttpError(400, "Nothing to change");
+  if (TOTAL_LOCKED && body.totalStorageGb !== undefined) {
+    throw new HttpError(403, "The total storage limit is set by the site owner and can't be changed here");
+  }
   const current = await getLimits();
   const next = {
     totalBytes: body.totalStorageGb === undefined ? current.totalBytes : gb(body.totalStorageGb, "Total storage"),
